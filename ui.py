@@ -84,6 +84,9 @@ class UIManager:
         elif action == "Controls":
             self.active_screen = ControlsScreen()
 
+        elif action == "Back":
+            self.active_screen = Menu()
+
         return action
 
     def draw(self, screen):

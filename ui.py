@@ -98,6 +98,7 @@ class InventoryScreen:
     def __init__(self, player):
         self.player = player
         self.selected = 0
+        self.scroll_offset = 0
         self.action_options = ["Use", "Drop"]
         self.action_menu_open = False
         self.selected_action = 0
@@ -164,10 +165,6 @@ class InventoryScreen:
     def draw(self, screen):
         if self.message is not None:
             dialog = draw_modal_panel(screen, (620, 170), "black")
-            dialog.center = screen.get_rect().center
-
-            pg.draw.rect(screen, "black", dialog)
-            pg.draw.rect(screen, "white", dialog, 2)
 
             message_text = self.font.render(self.message, True, "white")
             message_rect = message_text.get_rect(
@@ -204,10 +201,19 @@ class InventoryScreen:
         list_y = panel.y + 85
         row_height = 42
 
-        for index, item in enumerate(inventory):
-            row_y = list_y + index * row_height
+        visible_rows = max(1, (panel.bottom - 60 - list_y) // row_height)
 
-            # highlight the selected item
+        if self.selected < self.scroll_offset:
+            self.scroll_offset = self.selected
+        elif self.selected >= self.scroll_offset + visible_rows:
+            self.scroll_offset = self.selected - visible_rows + 1
+
+        last_visible = min(self.scroll_offset + visible_rows, len(inventory))
+
+        for row, index in enumerate(range(self.scroll_offset, last_visible)):
+            item = inventory[index]
+            row_y = list_y + row * row_height
+
             if index == self.selected:
                 pg.draw.rect(
                     screen,
@@ -218,6 +224,16 @@ class InventoryScreen:
             name = item.get("name", "Unknown item")
             text = self.font.render(name, True, "white")
             screen.blit(text, (list_x + 8, row_y + 5))
+
+        # insert circle indicators
+        indicator_x = list_x + 323
+
+        if self.scroll_offset > 0:
+            pg.draw.circle(screen, "gray", (indicator_x, list_y + 12), 5)
+
+        if last_visible < len(inventory):
+            indicator_y = list_y + visible_rows * row_height - 12
+            pg.draw.circle(screen, "gray", (indicator_x, indicator_y), 5)
 
         #draw the selected item's description
         selected_item = inventory[self.selected]

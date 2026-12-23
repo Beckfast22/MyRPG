@@ -1,0 +1,1 @@
+PLAYER_CHARACTER = "elisha"

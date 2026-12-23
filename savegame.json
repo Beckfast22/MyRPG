@@ -1,42 +1,11 @@
 {
-  "player_x": 174,
-  "player_y": 444,
-  "show_hitboxes": true,
-  "room_id": "crossroad",
-  "inventory": [
-    {
-      "item_id": "health_potion",
-      "name": "Health Potion",
-      "description": "You should save this for later.",
-      "kind": "potion",
-      "use_effect": {
-        "type": "heal",
-        "amount": 25
-      }
-    },
-    {
-      "item_id": "old_note",
-      "name": "Old Note",
-      "description": "It seems dirty and water-damaged.",
-      "kind": "note",
-      "use_effect": {
-        "type": "message",
-        "text": "Alvaro, is that you?"
-      }
-    }
-  ],
+  "player_x": 2203,
+  "player_y": 1155,
+  "show_hitboxes": false,
+  "room_id": "lunch_area",
+  "inventory": [],
   "collected_pickups": [
-    "alvaro_note",
-    "lunch_health_potion"
+    "lunch_health_potion1"
   ],
-  "dropped_items": {
-    "lunch_area": [
-      {
-        "drop_id": "d917538d-f8b8-4916-9c22-93121de13c04",
-        "item_id": "health_potion",
-        "x": 438,
-        "y": 320
-      }
-    ]
-  }
+  "dropped_items": {}
 }

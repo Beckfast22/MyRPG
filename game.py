@@ -1,29 +1,25 @@
 from pathlib import Path
 import pygame as pg
-from save_system import load_game, save_game, read_save_data
+from save_system import load_player_state, save_game, read_save_data
 from ui import UIManager, InventoryScreen
 from rooms import ROOMS
-from game_objects import ObjectFactory, World, Player, Doorway, ItemPickup
+from game_objects import ObjectFactory, World, Doorway, ItemPickup
 from object_catalog import OBJECT_CATALOG
 from uuid import uuid4
+from character_catalog import CHARACTERS
+from settings import PLAYER_CHARACTER
+from characters import Player, make_foot_hitbox
 
-WINDOW_WIDTH = 960
-WINDOW_HEIGHT = 540
+WINDOW_WIDTH = 1280
+WINDOW_HEIGHT = 720
 GAME_NAME = "Lincoln's RPG"
 ASSETS = Path(__file__).resolve().parent / "assets"
 STARTING_ROOM = "lunch_area"
-#pixels = 240x135
+# Lunch area = 890x880
 
-
-def make_foot_hitbox(image, width_ratio=0.6, height_ratio=0.25, lift=1):
-    image_width, image_height = image.get_size()
-
-    hitbox_width = max(1, round(image_width * width_ratio))
-    hitbox_height = max(1, round(image_height * height_ratio))
-    left = (image_width - hitbox_width) // 2
-    top = max(0, image_height - hitbox_height - lift)
-
-    return left, top, hitbox_width, hitbox_height
+# pixels = 320x180
+# scale factor = 4
+# main character height = 26 pixels
 
 
 class Game:
@@ -32,10 +28,7 @@ class Game:
         pg.display.set_caption(GAME_NAME)
         self.clock = pg.time.Clock()
 
-        self.object_factory = ObjectFactory(
-            ASSETS,
-            (WINDOW_WIDTH, WINDOW_HEIGHT),
-        )
+        self.object_factory = ObjectFactory(ASSETS)
 
         saved_data = read_save_data()
         room_id = saved_data.get("room_id", STARTING_ROOM) if saved_data else STARTING_ROOM
@@ -54,15 +47,10 @@ class Game:
         )
 
         self.world = self._create_world(room_id)
-        load_game(self.world, saved_data)
+        load_player_state(self.world, saved_data)
 
         self.ui = UIManager()
         self.running = True
-
-        self.dropped_items = (
-            saved_data.get("dropped_items", {})
-            if saved_data else {}
-        )
 
     def _create_world(self, room_id, player_position=None):
         if room_id not in ROOMS:
@@ -74,8 +62,39 @@ class Game:
             str(ASSETS / room_data["background"])
         ).convert()
 
-        world = World(background, room_id)
-        world.objects = []
+        bounds_surface = None
+        bounds_path = room_data.get("bounds")
+
+        if bounds_path is not None:
+            bounds_surface = pg.image.load(
+                str(ASSETS / bounds_path)
+            ).convert_alpha()
+
+            if bounds_surface.get_size() != background.get_size():
+                raise ValueError(
+                    f"Bounds image for {room_id} must match the background size."
+                )
+
+        overlay_surface = None
+        overlay_path = room_data.get("overlay")
+
+        if overlay_path is not None:
+            overlay_surface = pg.image.load(
+                str(ASSETS / overlay_path)
+            ).convert_alpha()
+
+            if overlay_surface.get_size() != background.get_size():
+                raise ValueError(
+                    f"Overlay image for {room_id} must match the background size."
+                )
+
+        world = World(
+            background,
+            room_id,
+            bounds_surface,
+            overlay_surface
+        )
+        world_size = world.background.get_size()
 
         for placement in room_data["objects"]:
             template_name = placement["template"]
@@ -88,7 +107,7 @@ class Game:
             })
 
             object_data["item_id"] = template_name
-            pickup_id = object_data.get("id")
+            pickup_id = object_data.get("pickup_id")
 
             if object_data.get("type") == "pickup" and pickup_id in self.collected_pickups:
                 continue
@@ -109,20 +128,40 @@ class Game:
             world.objects.append(self.object_factory.create(object_data))
 
         spawn = player_position or room_data["player_spawn"]
-        world.objects.append(self.create_player(*spawn))
+        world.objects.append(self.create_player(*spawn, world_size))
         return world
 
-    def create_player(self, x, y):
-        image = pg.image.load(
-            str(ASSETS / "characters" / "elisha.png")
-        ).convert_alpha()
+    def create_player(self, x, y, world_size):
+        character_data = CHARACTERS[PLAYER_CHARACTER]
+
+        sprites = {
+            direction: pg.image.load(
+                str(ASSETS / image_path)
+            ).convert_alpha()
+            for direction, image_path in character_data["sprites"].items()
+        }
+
+        walking_sprites = {
+            direction: [
+                pg.image.load(
+                    str(ASSETS / image_path)
+                ).convert_alpha()
+                for image_path in image_paths
+            ]
+            for direction, image_paths
+            in character_data.get("walk_sprites", {}).items()
+        }
+
+        image = sprites["down"]
 
         return Player(
             image,
             x,
             y,
-            (WINDOW_WIDTH, WINDOW_HEIGHT),
+            world_size,
             hitbox=make_foot_hitbox(image),
+            orientation_sprites=sprites,
+            walking_sprites=walking_sprites,
         )
 
     def run(self):
@@ -202,9 +241,6 @@ class Game:
             )
             player.inventory.pop(item_index)
 
-        elif effect["type"] == "message":
-            return effect["text"]
-
     def _drop_inventory_item(self, item_index):
         player = next(
             obj for obj in self.world.objects
@@ -274,6 +310,18 @@ class Game:
                 if obj.pickup_id is not None:
                     self.collected_pickups.add(obj.pickup_id)
 
+                if obj.drop_id is not None:
+                    room_drops = self.dropped_items.get(self.world.room_id, [])
+                    remaining_drops = [
+                        drop for drop in room_drops
+                        if drop["drop_id"] != obj.drop_id
+                    ]
+
+                    if remaining_drops:
+                        self.dropped_items[self.world.room_id] = remaining_drops
+                    else:
+                        self.dropped_items.pop(self.world.room_id, None)
+
                 self.world.objects.remove(obj)
 
     def _change_room(self, room_id, spawn_position):
@@ -289,14 +337,39 @@ class Game:
             obj for obj in self.world.objects
             if isinstance(obj, Player)
         )
-        new_player.inventory = old_player.inventory
 
+        new_player.inventory = old_player.inventory
         self.world.debug.show_hitboxes = show_hitboxes
 
         player = next(obj for obj in self.world.objects if isinstance(obj, Player))
-        player.move(spawn_position[0] - player.rect.x, spawn_position[1] - player.rect.y)
+        player.move(
+            spawn_position[0] - player.rect.x,
+            spawn_position[1] - player.rect.y
+        )
+
+    def _get_camera_offset(self, player):
+        room_width, room_height = self.world.background.get_size()
+
+        camera_x = player.rect.centerx - WINDOW_WIDTH // 2
+        camera_y = player.rect.centery - WINDOW_HEIGHT // 2
+
+        camera_x = max(0, min(camera_x, room_width - WINDOW_WIDTH))
+        camera_y = max(0, min(camera_y, room_height - WINDOW_HEIGHT))
+
+        return camera_x, camera_y
 
     def _draw(self):
-        self.world.draw(self.screen, self.world.debug.show_hitboxes)
+        player = next(
+            obj for obj in self.world.objects
+            if isinstance(obj, Player)
+        )
+
+        camera_offset = self._get_camera_offset(player)
+
+        self.world.draw(
+            self.screen,
+            self.world.debug.show_hitboxes,
+            camera_offset,
+        )
         self.ui.draw(self.screen)
         pg.display.flip()

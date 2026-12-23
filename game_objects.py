@@ -1,20 +1,10 @@
+import pygame as pg
+
 IMAGE_SCALE = 4
 OBJECT_TYPES = {}
 DEFAULT_HITBOX_TOP_CUT = 7
 
-#pixels = 240x135
-
-from pathlib import Path
-import pygame as pg
-from ui import UIManager
-from rooms import ROOMS
-
-WINDOW_WIDTH = 960
-WINDOW_HEIGHT = 540
-GAME_NAME = "Lincoln's RPG"
-ASSETS = Path(__file__).resolve().parent / "assets"
-STARTING_ROOM = "lunch_area"
-#pixels = 240x135
+#pixels = 320x180
 
 
 def scale_image(image):
@@ -73,11 +63,15 @@ class GameObject:
     def update(self, world):
         pass
 
-    def draw(self, screen):
-        screen.blit(self.image, self.rect)
+    def draw(self, screen, camera_offset=(0, 0)):
+        camera_x, camera_y = camera_offset
+        screen.blit(
+            self.image,
+            self.rect.move(-camera_x, -camera_y),
+        )
 
     @classmethod
-    def from_data(cls, data, assets, screen_size):
+    def from_data(cls, data, assets):
         image = pg.image.load(
             str(assets / data["image"])
         ).convert_alpha()
@@ -108,7 +102,7 @@ class Doorway(GameObject):
         self.locked = locked
 
     @classmethod
-    def from_data(cls, data, assets, screen_size):
+    def from_data(cls, data, assets):
         image = pg.image.load(
             str(assets / data["image"])
         ).convert_alpha()
@@ -140,7 +134,7 @@ class ItemPickup(GameObject):
         self.drop_id = drop_id
 
     @classmethod
-    def from_data(cls, data, assets, screen_size):
+    def from_data(cls, data, assets):
         image = pg.image.load(
             str(assets / data["image"])
         ).convert_alpha()
@@ -158,15 +152,14 @@ class ItemPickup(GameObject):
             data["x"],
             data["y"],
             item,
-            pickup_id=data.get("id"),
+            pickup_id=data.get("pickup_id"),
             drop_id=data.get("drop_id"),
         )
 
 
 class ObjectFactory:
-    def __init__(self, assets, screen_size):
+    def __init__(self, assets):
         self.assets = assets
-        self.screen_size = screen_size
 
     def create(self, data):
         object_type = data["type"]
@@ -178,7 +171,6 @@ class ObjectFactory:
         return object_class.from_data(
             data,
             self.assets,
-            self.screen_size
         )
 
 
@@ -188,87 +180,88 @@ class DebugOptions:
 
 
 class World:
-    def __init__(self, background, room_id):
+    def __init__(
+            self,
+            background,
+            room_id,
+            bounds_surface=None,
+            overlay_surface=None,
+    ):
         self.background = scale_image(background)
         self.objects = []
         self.debug = DebugOptions()
         self.room_id = room_id
+
+        self.bounds_mask = None
+        self.bounds_overlay = None
+        self.foreground_overlay = (
+            scale_image(overlay_surface)
+            if overlay_surface is not None
+            else None
+        )
+        self._hitbox_masks = {}
+
+        if bounds_surface is not None:
+            source_mask = pg.mask.from_threshold(
+                bounds_surface,
+                (255, 0, 0, 255),
+                threshold=(40, 40, 40, 225)
+            )
+            self.bounds_mask = source_mask.scale(self.background.get_size())
+            self.bounds_overlay = scale_image(bounds_surface)
 
     def update(self):
         for obj in self.objects:
             obj.update(self)
 
     def has_collision(self, obj):
-        return any(other is not obj
+        if self.bounds_mask is not None:
+            hitbox_size = obj.hitbox.size
+
+            if hitbox_size not in self._hitbox_masks:
+                self._hitbox_masks[hitbox_size] = pg.mask.Mask(
+                    hitbox_size,
+                    fill=True,
+                )
+
+            hitbox_mask = self._hitbox_masks[hitbox_size]
+            collision = self.bounds_mask.overlap(
+                hitbox_mask,
+                obj.hitbox.topleft,
+            )
+
+            if collision is not None:
+                return True
+
+        return any(
+            other is not obj
             and other.solid
             and obj.hitbox.colliderect(other.hitbox)
             for other in self.objects
         )
 
-    def draw(self, screen, show_hitboxes=False):
-        screen.blit(self.background, (0, 0))
+    def draw(self, screen, show_hitboxes=False, camera_offset=(0, 0)):
+        camera_x, camera_y = camera_offset
 
-        for obj in sorted(self.objects, key=lambda obj:
-        obj.hitbox.bottom):
-            obj.draw(screen)
-            if show_hitboxes:
-                pg.draw.rect(screen, "red", obj.hitbox, 1)
+        screen.fill("black")
+        screen.blit(self.background, (-camera_x, -camera_y))
 
+        for obj in sorted(self.objects, key=lambda obj: obj.hitbox.bottom):
+            obj.draw(screen, camera_offset)
 
-class Player(GameObject):
-    def __init__(self, image, x, y, screen_size, hitbox=None):
-        super().__init__(image, x, y, hitbox=hitbox)
-        self.speed = 4
-        self.bounds = pg.Rect((0, 0), screen_size)
-        self.move_remainder_x = 0.0
-        self.move_remainder_y = 0.0
+        if self.foreground_overlay is not None:
+            screen.blit(
+                self.foreground_overlay,
+                (-camera_x, -camera_y),
+            )
 
-        self.max_health = 100
-        self.health = self.max_health
-        self.inventory = []
+        if show_hitboxes:
+            if show_hitboxes and self.bounds_overlay is not None:
+                screen.blit(
+                    self.bounds_overlay,
+                    (-camera_x, -camera_y),
+                )
 
-    def update(self, world):
-        keys = pg.key.get_pressed()
-        dx = 0
-        dy = 0
-
-        if keys[pg.K_a]:
-            dx -= self.speed
-        if keys[pg.K_d]:
-            dx += self.speed
-        if keys[pg.K_w]:
-            dy -= self.speed
-        if keys[pg.K_s]:
-            dy += self.speed
-
-        if dx != 0 and dy != 0:
-            dx *= 0.9
-            dy *= 0.9
-
-        self.move_remainder_x += dx
-        self.move_remainder_y += dy
-
-        move_dx = round(self.move_remainder_x)
-        move_dy = round(self.move_remainder_y)
-
-        self.move_remainder_x -= move_dx
-        self.move_remainder_y -= move_dy
-
-        # move one axis at a time to allow sliding with collisions
-        self.move(move_dx, 0)
-        if world.has_collision(self):
-            self.move(-move_dx, 0)
-            self.move_remainder_x = 0.0
-
-        self.move(0, move_dy)
-        if world.has_collision(self):
-            self.move(0, -move_dy)
-            self.move_remainder_y = 0.0
-
-        # keep the hitbox inside the window and move image with it
-        old_hitbox_pos = self.hitbox.topleft
-        self.hitbox.clamp_ip(self.bounds)
-        self.rect.move_ip(
-            self.hitbox.x - old_hitbox_pos[0],
-            self.hitbox.y - old_hitbox_pos[1],
-        )
+            for obj in self.objects:
+                screen_hitbox = obj.hitbox.move(-camera_x, -camera_y)
+                pg.draw.rect(screen, "red", screen_hitbox, 1)

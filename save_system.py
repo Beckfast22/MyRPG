@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from game_objects import Player
+from characters import Player
 
 SAVE_FILE = Path(__file__).resolve().parent / "savegame.json"
 
@@ -40,10 +40,27 @@ def read_save_data():
         print("Could not load save: expected an object.")
         return None
 
+    # check if the old save can be used on updated code
+    inventory = data.get("inventory", [])
+    collected = data.get("collected_pickups", [])
+    dropped = data.get("dropped_items", {})
+    show_hitboxes = data.get("show_hitboxes", False)
+
+    if (
+        not isinstance(inventory, list)
+        or any(not isinstance(item, dict) for item in inventory)
+        or not isinstance(collected, list)
+        or any(not isinstance(item_id, str) for item_id in collected)
+        or not isinstance(dropped, dict)
+        or not isinstance(show_hitboxes, bool)
+    ):
+        print("Could not load save: one or more fields have an invalid format.")
+        return None
+
     return data
 
 
-def load_game(world, data=None):
+def load_player_state(world, data=None):
     if data is None:
         data = read_save_data()
 

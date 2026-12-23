@@ -41,13 +41,7 @@ class Menu:
         return None
 
     def draw(self, screen):
-        overlay = pg.Surface(screen.get_size(), pg.SRCALPHA)
-        overlay.fill((0, 0, 0, 160))
-        screen.blit(overlay, (0, 0))
-
-        panel = pg.Rect(0, 0, 360, 280)
-        panel.center = screen.get_rect().center
-        pg.draw.rect(screen, "gray", panel)
+        panel = draw_modal_panel(screen, (360, 280), "black")
 
         for i, option in enumerate(self.options):
             color = "green" if i == self.selected else "white"
